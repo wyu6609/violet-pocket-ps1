@@ -54,6 +54,10 @@ jobs:
           echo "disc_id=$(jq -r '.id // empty' site/disc.json)" >> "$GITHUB_OUTPUT"
       - name: Boot the packaged game and check rendered frames and resume
         run: python tests/player_smoke.py --bundled
+      - name: Check iPhone-sized WebKit, touch release and cached disc restart
+        run: |
+          python -m playwright install --with-deps webkit > /tmp/webkit-install.log
+          python tests/player_smoke.py --bundled --webkit
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

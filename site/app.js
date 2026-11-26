@@ -1,5 +1,6 @@
 import {discId,openLibrary,transact,read,write,rememberDisc,stateRecord,valid,lockGame} from "./storage.js";
 import {launch} from "./engine.js";
+import {prepareDisc} from "./bundled-disc.js";
 import {controls} from "./input.js";
 
 const $ = id => document.getElementById(id);
@@ -109,9 +110,24 @@ async function boot(item, incoming, newBios=bios) {
     engine?.dispose();
     engine = null;
     saveTimes();
+    let prepared;
+    $("disc-cache").textContent = "";
+    if (item.hashes) {
+      screen(item.title, "Checking the saved disc on this device…");
+      status("Opening disc…");
+      prepared = await prepareDisc(db, item, ({ready,size,downloaded,stored}) => {
+        const mb = bytes => Math.round(bytes / 1000000);
+        if (ready < size) {
+          $("screen-note").textContent = (downloaded ? "Preparing disc" : "Reading saved disc") + " · " + mb(ready) + " / " + mb(size) + " MB";
+        } else {
+          $("disc-cache").textContent = stored < size ? "Part of this disc could not be saved on this device." :
+            downloaded ? "Disc saved on this device · " + mb(size) + " MB" : "Disc loaded from this device · " + mb(size) + " MB";
+        }
+      });
+    }
     $("standby").hidden = true;
     status("Starting " + item.title + "…");
-    pendingEngine = launch($("mount"),{...item,file},newBios,volume);
+    pendingEngine = launch($("mount"),{...item,file,prepared},newBios,volume);
     engine = pendingEngine;
     const core = await pendingEngine.ready;
     if (newest) core.gameManager.loadState(newest[1].bytes);
@@ -195,6 +211,7 @@ $("volume").oninput = e => {
   if (session) { session.core.volume=volume; session.core.setVolume(volume); }
 };
 function showPad(show) {
+  if (!show) releaseKeys();
   $("pad").hidden=!show;
   $("pad-toggle").setAttribute("aria-pressed",String(show));
 }

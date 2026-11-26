@@ -13,3 +13,13 @@ aside>section,aside>details{padding:1rem 1.1rem}aside>*+*{border-top:1px solid v
 #player:fullscreen,#player.expanded{background:#08080b;border:0;border-radius:0;display:flex;flex-direction:column;width:100%;height:100dvh;justify-content:center}#player.expanded{position:fixed;inset:0;z-index:5}#player:fullscreen #screen,#player.expanded #screen{flex:1;min-height:0;max-height:none}#player:fullscreen #pad,#player.expanded #pad{padding-inline:max(4vw,env(safe-area-inset-left))}#player:fullscreen .transport,#player.expanded .transport{justify-content:center;padding-bottom:max(.65rem,env(safe-area-inset-bottom))}
 @media(max-width:780px){.layout{grid-template-columns:1fr}main{width:94%}.mast{height:52px;padding-inline:3vw}#screen{max-height:none}.heading{margin-bottom:.8rem}#pad{--unit:clamp(31px,10vw,45px)}.transport{gap:.3rem;padding:.45rem}.transport button{padding:.45rem .55rem}}
 @media(orientation:landscape) and (max-height:540px){#player:fullscreen #pad,#player.expanded #pad{position:absolute;inset:auto 0 49px;background:transparent;pointer-events:none}#player:fullscreen #pad button,#player.expanded #pad button{pointer-events:auto;background:#29232cba}#player:fullscreen #pad .system,#player.expanded #pad .system{align-self:end}}
+#pad, #pad * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;
+}
+@media (hover: none) {
+  #pad button:not(.held):hover { background: #28252f; }
+}

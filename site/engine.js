@@ -1,5 +1,6 @@
 // Each game owns its iframe, WebAssembly heap, audio context and emulator listeners.
 import {upstream} from "./runtime-path.js";
+import {mountDisc} from "./bundled-disc.js";
 export function launch(mount, media, bios, volume) {
   const frame = document.createElement("iframe");
   frame.src = "./engine.html";
@@ -21,12 +22,22 @@ export function launch(mount, media, bios, volume) {
       Object.assign(w, {
         EJS_player:"#game", EJS_core:"pcsx_rearmed", EJS_gameUrl:gameURL || media.url,
         EJS_gameName:media.id + "." + media.ext,
-        EJS_pathtodata:upstream, EJS_startOnLoaded:true, EJS_threads:false,
+        EJS_pathtodata:upstream, EJS_startOnLoaded:!media.prepared, EJS_threads:false,
         EJS_color:"#a786da", EJS_volume:volume, EJS_CacheLimit:0,
         EJS_disableAutoLang:false, EJS_noAutoFocus:true,
         EJS_defaultOptions:{"virtual-gamepad":"disabled","menu-bar-button":"hidden"},
         EJS_Buttons:{rightClick:false}
       });
+      if (media.prepared) {
+        w.EJS_ready = () => {
+          const emulator = w.EJS_emulator;
+          emulator.downloadRom = () => {
+            emulator.fileName = media.id + "." + media.ext;
+            mountDisc(emulator.gameManager.FS, emulator.fileName, media.prepared);
+          };
+          w.document.querySelector(".ejs_start_button").click();
+        };
+      }
       if (bios) {
         biosURL = w.URL.createObjectURL(bios.file);
         w.EJS_externalFiles = {["/" + bios.name]:biosURL};

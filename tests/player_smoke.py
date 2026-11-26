@@ -78,6 +78,47 @@ counter_js = """() => {
 }"""
 
 
+def check_controls(page, chromium):
+    page.evaluate("""() => {
+      const manager = document.querySelector("iframe").contentWindow.EJS_emulator.gameManager;
+      const send = manager.simulateInput.bind(manager);
+      window.padEvents = [];
+      manager.simulateInput = (p, key, value) => { window.padEvents.push([key,value]); return send(p,key,value); };
+    }""")
+    pad = page.locator("#pad")
+    if not pad.is_visible():
+        page.click("#pad-toggle")
+    pad.scroll_into_view_if_needed()
+    def point(name, ident):
+        rect = pad.get_by_role("button", name=name, exact=True).bounding_box()
+        return {"x":rect["x"]+rect["width"]/2, "y":rect["y"]+rect["height"]/2, "id":ident}
+    up, right, cross = point("Up",1), point("Right",1), point("Cross",2)
+    assert page.locator("#pad .north").first.evaluate("el => getComputedStyle(el).userSelect || getComputedStyle(el).webkitUserSelect") == "none"
+    if chromium:
+        touch = page.context.new_cdp_session(page)
+        def dispatch(kind, points):
+            touch.send("Input.dispatchTouchEvent", {"type":kind,"touchPoints":points})
+        dispatch("touchStart",[up])
+        dispatch("touchMove",[right])
+        dispatch("touchEnd",[])
+        dispatch("touchStart",[right])
+        dispatch("touchStart",[right,cross])
+        dispatch("touchEnd",[])
+        dispatch("touchStart",[up])
+        dispatch("touchCancel",[])
+        events = page.evaluate("window.padEvents")
+        assert events[:4] == [[4,1],[4,0],[7,1],[7,0]], events
+        for key in [4,7,0]:
+            expected = [1,0] if key == 0 else [1,0,1,0]
+            assert [v for k,v in events if k == key] == expected, events
+    else:
+        page.touchscreen.tap(up["x"], up["y"])
+        assert page.evaluate("window.padEvents") == [[4,1],[4,0]]
+    assert page.locator("#pad .held").count() == 0
+    assert page.evaluate("getSelection().toString()") == ""
+    print("PASS: touch controls release emulator input and prevent label selection.", flush=True)
+
+
 def verify_bundled(page, url):
     manifest_response = page.request.get(url.rstrip("/") + "/disc.json")
     assert manifest_response.ok, f"Disc manifest returned HTTP {manifest_response.status}"
@@ -87,6 +128,8 @@ def verify_bundled(page, url):
     if not manifest:
         print("No release disc to test.")
         return
+    transfers = []
+    page.on("request", lambda req: transfers.append(req.url) if "/media/" in req.url else None)
     page.goto(url)
     expect(page.locator("#status")).to_have_text("Playing Crash Bandicoot.", timeout=240000)
     frame = page.frame_locator("iframe").locator("canvas").first
@@ -103,10 +146,18 @@ def verify_bundled(page, url):
         page.wait_for_timeout(750)
     else:
         raise AssertionError("The released disc did not render two distinct game frames.")
+    expect(page.locator("#disc-cache")).to_contain_text("Disc saved on this device")
+    assert transfers, "First load did not exercise the disc download"
+    check_controls(page, "--webkit" not in sys.argv)
     page.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide'))")
     expect(page.locator("#status")).to_contain_text("Progress saved")
+    transfers.clear()
+    page.route("**/media/*.bin", lambda route: route.abort())
     page.reload()
     expect(page.locator("#status")).to_have_text("Latest autosave restored.", timeout=240000)
+    expect(page.locator("#disc-cache")).to_contain_text("Disc loaded from this device")
+    assert not transfers, f"Warm boot requested {len(transfers)} disc parts"
+    print("PASS: refreshed with every disc URL blocked and zero disc network requests.", flush=True)
     print("PASS: released Crash disc booted with built-in BIOS, produced changing frames and restored a background checkpoint.", flush=True)
 
 
@@ -119,8 +170,12 @@ def run():
     host.manifest = json.dumps({"url":"test.exe","ext":"exe","id":game_id}).encode()
     threading.Thread(target=host.serve_forever,daemon=True).start()
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="chrome", args=["--enable-unsafe-swiftshader","--autoplay-policy=no-user-gesture-required"])
-        page = browser.new_page(viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
+        if "--webkit" in sys.argv:
+            browser = pw.webkit.launch()
+            page = browser.new_page(**pw.devices["iPhone 13"])
+        else:
+            browser = pw.chromium.launch(channel="chrome", args=["--enable-unsafe-swiftshader","--autoplay-policy=no-user-gesture-required"])
+            page = browser.new_page(viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
         page.set_default_timeout(30000)
         page.on("pageerror",lambda err: print("Browser error:",err,flush=True))
         page.on("console",lambda msg: print("Console:",msg.text[:400],flush=True) if msg.type in ("warning","error") else None)

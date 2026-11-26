@@ -3,7 +3,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 from urllib.error import HTTPError
@@ -14,12 +13,19 @@ IMAGES = {".chd", ".iso", ".pbp"}
 ARCHIVES = {".zip", ".7z"}
 
 
-def fingerprint(path):
+def package_parts(path, folder):
+    part_size = 4 * 1024 * 1024
+    folder.mkdir(exist_ok=True)
     tree = hashlib.sha256()
+    hashes = []
     with path.open("rb") as stream:
-        while chunk := stream.read(4 * 1024 * 1024):
-            tree.update(hashlib.sha256(chunk).digest())
-    return tree.hexdigest()
+        while chunk := stream.read(part_size):
+            digest = hashlib.sha256(chunk)
+            hashes.append(digest.hexdigest())
+            tree.update(digest.digest())
+            (folder / (digest.hexdigest() + ".bin")).write_bytes(chunk)
+    return {"id": tree.hexdigest(), "ext": path.suffix.lower()[1:], "url": "media/",
+            "size": path.stat().st_size, "partSize": part_size, "hashes": hashes}
 
 
 def normalize(path, work):
@@ -67,14 +73,9 @@ def publish():
         if raw.stat().st_size != asset["size"] or not raw.stat().st_size:
             raise ValueError("Incomplete game download")
         path = normalize(raw, work)
-        game_id = fingerprint(path)
-        ext = path.suffix.lower()
-        media = SITE / "media" / (game_id + ext)
-        media.parent.mkdir(exist_ok=True)
-        shutil.copyfile(path, media)
-        (SITE / "disc.json").write_text(json.dumps({"id": game_id, "ext": ext[1:],
-                                                    "url": "media/" + media.name}), encoding="utf-8")
-        print("Bundled Crash Bandicoot:", media.stat().st_size, "bytes")
+        manifest = package_parts(path, SITE / "media")
+        (SITE / "disc.json").write_text(json.dumps(manifest), encoding="utf-8")
+        print("Bundled Crash Bandicoot:", manifest["size"], "bytes in", len(manifest["hashes"]), "parts")
 
 
 if __name__ == "__main__":
