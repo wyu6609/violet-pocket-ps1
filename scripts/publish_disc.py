@@ -78,5 +78,22 @@ def publish():
         print("Bundled Crash Bandicoot:", manifest["size"], "bytes in", len(manifest["hashes"]), "parts")
 
 
+def package_offline_player():
+    # Cache one coherent release. Disc parts stay in IndexedDB to avoid duplicating the game.
+    assets = sorted(p for p in SITE.rglob("*") if p.is_file()
+                    and p.relative_to(SITE).parts[0] != "media" and p.name != "sw.js")
+    template = Path("scripts/offline-worker.js").read_text(encoding="utf-8")
+    digest = hashlib.sha256(template.encode())
+    paths = []
+    for asset in assets:
+        name = asset.relative_to(SITE).as_posix()
+        paths.append(name)
+        digest.update(name.encode() + b"\0" + hashlib.sha256(asset.read_bytes()).digest())
+    manifest = json.loads((SITE / "disc.json").read_text())
+    config = {"version": digest.hexdigest(), "paths": paths, "disc": manifest["id"] if manifest else None}
+    (SITE / "sw.js").write_text(template.replace("const build = CONFIG;", "const build = " + json.dumps(config) + ";"), encoding="utf-8")
+
+
 if __name__ == "__main__":
     publish()
+    package_offline_player()

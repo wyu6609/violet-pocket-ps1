@@ -2,9 +2,11 @@ import {discId,openLibrary,transact,read,write,rememberDisc,stateRecord,valid,lo
 import {log, errorText} from "./log.js";
 import {launch} from "./engine.js";
 import {prepareDisc} from "./bundled-disc.js";
+import {offlineStatus} from "./offline.js";
 import {controls} from "./input.js";
 
 const $ = id => document.getElementById(id);
+const setOffline = offlineStatus($("offline-status"));
 const games = new Map();
 const checkpointMs = 10000;
 let db, bundled, bios, session, engine, busy = true, lastChoice = "default";
@@ -132,6 +134,8 @@ async function boot(item, incoming, newBios=bios) {
     engine?.dispose();
     engine = null;
     saveTimes();
+    setOffline(null);
+    let discStored = !incoming && !item.url;
     let prepared;
     $("disc-cache").textContent = "";
     if (item.hashes) {
@@ -143,6 +147,7 @@ async function boot(item, incoming, newBios=bios) {
         if (ready < size) {
           $("screen-note").textContent = (downloaded ? "Downloading missing disc data" : "Reading saved disc") + " · " + mb(ready) + " / " + mb(size) + " MB ready";
         } else {
+          discStored = stored === size;
           $("disc-cache").textContent = stored < size ? "Part of this disc could not be saved on this device." :
             downloaded ? "Disc saved on this device · " + mb(size) + " MB" : "Disc loaded from this device · " + mb(size) + " MB";
         }
@@ -176,11 +181,12 @@ async function boot(item, incoming, newBios=bios) {
     if (incoming) {
       addTitle(item);
       $("games").value=item.choice;
-      try { await rememberDisc(db,item,incoming); }
-      catch (err) { log("warn", "Local disc could not be stored", {error:errorText(err)}); status(message+" Storage is full. Reimport the disc on your next visit.",true); return; }
+      try { await rememberDisc(db,item,incoming); discStored = true; }
+      catch (err) { setOffline({stored:false}); log("warn", "Local disc could not be stored", {error:errorText(err)}); status(message+" Storage is full. Reimport the disc on your next visit.",true); return; }
     }
     stage = "store disc selection";
     await write(db,"preferences","current",item.choice);
+    setOffline({stored:discStored, bundled:source==="bundled", id:item.id});
   } catch(e) {
     log("error", "Session setup failed", {source, stage, error:errorText(e)});
     if (pendingEngine) { pendingEngine.dispose(); engine=null; }

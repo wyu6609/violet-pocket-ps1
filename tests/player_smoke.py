@@ -156,9 +156,11 @@ def verify_bundled(page, url):
     page.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide'))")
     expect(page.locator("#status")).to_contain_text("Progress saved")
     events = page.evaluate("window.playerLogs")
+    expect(page.locator("#offline-status")).to_have_text("Ready offline", timeout=90000)
     transfers.clear()
-    page.route("**/media/*.bin", lambda route: route.abort())
-    page.reload()
+    page.goto("about:blank")
+    page.context.set_offline(True)
+    page.goto(url, wait_until="domcontentloaded")
     expect(page.locator("#status")).to_have_text("Latest autosave restored.", timeout=240000)
     expect(page.locator("#disc-cache")).to_contain_text("Disc loaded from this device")
     assert not transfers, f"Warm boot requested {len(transfers)} disc parts"
@@ -169,7 +171,8 @@ def verify_bundled(page, url):
     assert disc_events[1]["cachedBytes"] == manifest["size"] and disc_events[1]["downloadedBytes"] == 0, disc_events[1]
     assert any(name == "Checkpoint saved" and details["reason"] == "pagehide" for name, details in events), events
     assert any(name == "Checkpoint restored" and details["slot"] == "auto" for name, details in events), events
-    print("PASS: refreshed with every disc URL blocked and zero disc network requests.", flush=True)
+    expect(page.locator("#offline-status")).to_have_text("Ready offline")
+    print("PASS: fresh offline navigation booted the player, core and stored disc and restored the checkpoint.", flush=True)
     print("PASS: released Crash disc booted with built-in BIOS, produced changing frames and restored a background checkpoint.", flush=True)
 
 
