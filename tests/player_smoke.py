@@ -270,8 +270,16 @@ def run():
             restored = page.evaluate(counter_js)
             print("Counter after manual rewind:",restored,flush=True)
             assert original <= restored < original+40, (original,restored)
+            page.click("#pause")
+            page.wait_for_function("("+counter_js+")() > "+str(original+150),polling=100)
+            page.click("#pause")
             import_backup(page, backup)
-            assert page.evaluate(counter_js) == original, "Backup did not restore the exported RAM counter"
+            after_import = page.evaluate(counter_js)
+            assert original <= after_import < original+45, (original, after_import)
+            expect(page.locator("#pause")).to_have_text("Resume")
+            match = re.search(b"VPS1CHCK(.{4})", original_bytes, re.DOTALL)
+            assert match and struct.unpack("<I",match.group(1))[0] == original
+            print("PASS: imported file rewound emulator RAM from over 150 counts ahead to", after_import, flush=True)
             # Save proof of a later state and hide the page while it is playing.
             page.click("#pause")
             page.wait_for_function("("+counter_js+")() > "+str(original+45),polling=200)

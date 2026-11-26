@@ -244,12 +244,22 @@ async function applyCheckpoint(record, reason) {
   try {
     previous = Uint8Array.from(s.core.gameManager.getState());
     s.core.gameManager.loadState(record.bytes);
+    // The native core consumes a queued load on its next emulation frame.
+    // Let it do so even when importing from the pause screen.
+    if (!document.hidden) s.core.play();
     await save("auto",reason,record);
+    if (!wasPlaying && !document.hidden) {
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve,150);
+        requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timer); resolve(); }));
+      });
+    }
   } catch (error) {
     if (previous) s.core.gameManager.loadState(previous);
     throw error;
   } finally {
-    if (wasPlaying && !document.hidden && !s.backgrounded) s.core.play();
+    if (!wasPlaying || document.hidden || s.backgrounded) s.core.pause();
+    else if (s.core.paused) s.core.play();
   }
 }
 $("export-save").onclick = () => {
