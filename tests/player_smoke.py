@@ -4,6 +4,7 @@ import hashlib
 import io
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 import re
 from pathlib import Path
 import struct
@@ -78,7 +79,11 @@ counter_js = """() => {
 
 
 def verify_bundled(page, url):
-    manifest = json.loads(Path("site/disc.json").read_text())
+    manifest_response = page.request.get(url.rstrip("/") + "/disc.json")
+    assert manifest_response.ok, f"Disc manifest returned HTTP {manifest_response.status}"
+    manifest = manifest_response.json()
+    if os.environ.get("EXPECTED_DISC"):
+        assert manifest and manifest["id"] == os.environ["EXPECTED_DISC"], "Public disc manifest differs from the deployed build."
     if not manifest:
         print("No release disc to test.")
         return
@@ -122,8 +127,8 @@ def run():
         page.on("requestfailed",lambda req: print("Failed request:",req.url,req.failure,flush=True))
         try:
             url = f"http://127.0.0.1:{host.server_port}/"
-            if "--bundled" in sys.argv:
-                verify_bundled(page, url)
+            if "--bundled" in sys.argv or "--live" in sys.argv:
+                verify_bundled(page, os.environ["PAGE_URL"] if "--live" in sys.argv else url)
                 return
             page.goto(url)
             expect(page.locator("#status")).to_contain_text("awaiting upload")
