@@ -25,9 +25,13 @@ export function launch(mount, media, bios, volume, onRuntimeError) {
         const message = errorText(error);
         const fault = [running, kind, message].join(":");
         if (lastFault !== fault) {
-          log("error", "Core runtime error", {kind, phase:running ? "playing" : "startup", error:message});
+          // Mobile WebKit may reject a permission request while the core keeps playing.
+          const permissionDenied = running && kind === "unhandled rejection" && error?.name === "NotAllowedError";
+          log(permissionDenied ? "warn" : "error", permissionDenied ? "Browser permission denied" : "Core runtime error", {
+            kind, phase:running ? "playing" : "startup", error:message
+          });
           lastFault = fault;
-          if (running) onRuntimeError();
+          if (running && !permissionDenied) onRuntimeError();
         }
       }
       w.addEventListener("error", event => reportFault("exception", event.error || event.message));
