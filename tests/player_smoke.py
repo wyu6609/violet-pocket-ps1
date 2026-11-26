@@ -119,7 +119,7 @@ def check_controls(page, chromium):
     print("PASS: touch controls release emulator input and prevent label selection.", flush=True)
 
 
-def verify_bundled(page, url):
+def verify_bundled(page, url, host):
     manifest_response = page.request.get(url.rstrip("/") + "/disc.json")
     assert manifest_response.ok, f"Disc manifest returned HTTP {manifest_response.status}"
     manifest = manifest_response.json()
@@ -159,8 +159,14 @@ def verify_bundled(page, url):
     expect(page.locator("#offline-status")).to_have_text("Ready offline", timeout=90000)
     transfers.clear()
     page.goto("about:blank")
-    page.context.set_offline(True)
-    page.goto(url, wait_until="domcontentloaded")
+    if "--webkit" in sys.argv:
+        # WebKit's inspector offline override can reject navigation before a worker sees it.
+        # Disconnect the actual origin and use a new URL absent from the HTTP cache.
+        host.shutdown()
+        host.server_close()
+    else:
+        page.context.set_offline(True)
+    page.goto(url + "?offline-relaunch", wait_until="domcontentloaded")
     expect(page.locator("#status")).to_have_text("Latest autosave restored.", timeout=240000)
     expect(page.locator("#disc-cache")).to_contain_text("Disc loaded from this device")
     assert not transfers, f"Warm boot requested {len(transfers)} disc parts"
@@ -212,7 +218,7 @@ def run():
         try:
             url = f"http://127.0.0.1:{host.server_port}/"
             if "--bundled" in sys.argv or "--live" in sys.argv:
-                verify_bundled(page, os.environ["PAGE_URL"] if "--live" in sys.argv else url)
+                verify_bundled(page, os.environ["PAGE_URL"] if "--live" in sys.argv else url, host)
                 return
             page.goto(url)
             expect(page.locator("#status")).to_contain_text("awaiting upload")
@@ -279,7 +285,7 @@ def run():
             expect(page.locator("#manual-time")).not_to_have_text("No save yet")
             print("PASS: default boot, real game progress, 10s autosave, manual rewind, background checkpoint, reopen, save failure, game isolation and touch layout.",flush=True)
         except Exception:
-            print("Player status:",page.locator("#status").text_content(),flush=True)
+            print("Player status:",page.locator("#status").all_text_contents(),flush=True)
             print("Core display:",[f.locator("body").inner_text()[:300] for f in page.frames[1:]],flush=True)
             raise
         finally:
