@@ -19,6 +19,8 @@ The first visit boots Crash Bandicoot when the disc is deployed. Returning playe
 - Each disc and BIOS combination has separate manual and automatic slots in IndexedDB. Returning to a game restores its newest intact slot. **Load state** restores your manual save. Clearing site data deletes local saves and imported games.
 - Use the same browser, site address and BIOS to continue. A different disc revision gets its own saves.
 
+The bundled Crash disc is about 464 MB. The first visit stores verified 4 MiB parts in IndexedDB. Later visits read the saved parts locally and download only missing parts. The disc library shows whether the full disc was saved. When space is limited, the player can use temporary parts for that session and reserves space for checkpoints when the browser reports a quota. Clearing site data removes both the disc and saves. Loading the website itself still requires a connection.
+
 ## Development
 
 Serve `site/` via localhost or HTTPS. Development loads the pinned engine from the EmulatorJS CDN. The Pages build packages the same engine with the site. No frontend build or package install is required.

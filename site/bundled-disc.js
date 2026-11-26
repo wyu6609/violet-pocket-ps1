@@ -9,10 +9,11 @@ export async function prepareDisc(db, disc, progress) {
   }
   const parts = new Array(hashes.length);
   let next = 0, ready = 0, downloaded = 0, stored = 0, failed = false;
-  let writable = true;
+  // Leave room for manual and automatic checkpoints on the same origin.
+  let writeBudget = Infinity;
   try {
     const estimate = await navigator.storage?.estimate?.();
-    if (estimate?.quota && estimate.quota - (estimate.usage || 0) < 16 * 1024 * 1024 + partSize) writable = false;
+    if (estimate?.quota) writeBudget = Math.max(0, estimate.quota - (estimate.usage || 0) - 32 * 1024 * 1024);
   } catch {}
   async function loadParts() {
     while (!failed && next < hashes.length) {
@@ -33,9 +34,10 @@ export async function prepareDisc(db, disc, progress) {
           throw Error("Part of the download was incomplete. Tap Try again to resume.");
         }
         downloaded += expected;
-        if (writable) {
+        if (writeBudget >= expected) {
+          writeBudget -= expected;
           try { await write(db, "discs", key, bytes); stored += expected; }
-          catch { writable = false; }
+          catch { writeBudget = 0; }
         }
       }
       parts[i] = bytes;

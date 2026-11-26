@@ -118,7 +118,7 @@ async function boot(item, incoming, newBios=bios) {
       prepared = await prepareDisc(db, item, ({ready,size,downloaded,stored}) => {
         const mb = bytes => Math.round(bytes / 1000000);
         if (ready < size) {
-          $("screen-note").textContent = (downloaded ? "Preparing disc" : "Reading saved disc") + " · " + mb(ready) + " / " + mb(size) + " MB";
+          $("screen-note").textContent = (downloaded ? "Downloading missing disc data" : "Reading saved disc") + " · " + mb(ready) + " / " + mb(size) + " MB ready";
         } else {
           $("disc-cache").textContent = stored < size ? "Part of this disc could not be saved on this device." :
             downloaded ? "Disc saved on this device · " + mb(size) + " MB" : "Disc loaded from this device · " + mb(size) + " MB";
