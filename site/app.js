@@ -2,6 +2,7 @@ import {discId,openLibrary,transact,read,write,rememberDisc,stateRecord,valid,lo
 import {log, errorText} from "./log.js";
 import {launch} from "./engine.js";
 import {prepareDisc} from "./bundled-disc.js";
+import {downloadCheckpoint,readBackup} from "./backups.js";
 import {offlineStatus} from "./offline.js";
 import {controls} from "./input.js";
 
@@ -24,7 +25,7 @@ function screen(title,note,retry=false) {
 }
 function buttonState() {
   for (const key of ["games","import","bios-button"]) $(key).disabled = busy;
-  for (const key of ["save","pause","speed"]) $(key).disabled = busy || !session;
+  for (const key of ["save","pause","speed","export-save","import-save"]) $(key).disabled = busy || !session;
   $("load").disabled = busy || !session?.slots.manual;
   $("pause").textContent = session?.core.paused ? "Resume" : "Pause";
   $("speed").setAttribute("aria-pressed",String(fast));
@@ -232,6 +233,54 @@ $("load").onclick = async () => {
     status("Manual state restored.");
   } catch(e) { log("error", "Manual restore failed", {error:errorText(e)}); status(e.message,true); }
   finally { busy=false; buttonState(); }
+};
+// Commit the restored state as the new autosave. If the transaction fails, roll back play as well.
+async function applyCheckpoint(record, reason) {
+  const s = session;
+  const wasPlaying = !s.core.paused;
+  if (wasPlaying) s.core.pause();
+  releaseKeys();
+  let previous;
+  try {
+    previous = Uint8Array.from(s.core.gameManager.getState());
+    s.core.gameManager.loadState(record.bytes);
+    await save("auto",reason,record);
+  } catch (error) {
+    if (previous) s.core.gameManager.loadState(previous);
+    throw error;
+  } finally {
+    if (wasPlaying && !document.hidden && !s.backgrounded) s.core.play();
+  }
+}
+$("export-save").onclick = () => {
+  if (busy || !session) return;
+  try {
+    const bytes = downloadCheckpoint(session.key, byChoice(session.choice)?.title,
+      session.core.gameManager.getState());
+    log("info","Save exported",{bytes});
+    status("Save backup exported.");
+  } catch (error) {
+    log("error","Save export failed",{error:errorText(error)});
+    status("Export failed. " + error.message,true);
+  }
+};
+$("import-save").onclick = () => $("backup-file").click();
+$("backup-file").onchange = async event => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (busy || !session || !file) return;
+  busy = true; buttonState();
+  try {
+    const record = await readBackup(file,session.key);
+    const when = new Date(record.time).toLocaleString();
+    if (!window.confirm("Restore the backup from " + when + "? It will replace the current autosave. Your manual slot is kept.")) return;
+    await applyCheckpoint(record,"import");
+    log("info","Backup restored",{bytes:record.bytes.byteLength, savedAt:record.time});
+    status("Imported backup restored.");
+  } catch (error) {
+    log("error","Save import failed",{error:errorText(error)});
+    status("Import failed. " + error.message,true);
+  } finally { busy = false; buttonState(); }
 };
 $("pause").onclick = () => {
   const s=session;

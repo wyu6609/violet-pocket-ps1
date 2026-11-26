@@ -119,6 +119,21 @@ def check_controls(page, chromium):
     print("PASS: touch controls release emulator input and prevent label selection.", flush=True)
 
 
+def export_backup(page, directory):
+    with page.expect_download() as pending:
+        page.click("#export-save")
+    backup = Path(directory) / "progress.vps1save"
+    pending.value.save_as(backup)
+    assert backup.read_bytes().startswith(b"VPS1SAVE")
+    return backup
+
+
+def import_backup(page, backup):
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.locator("#backup-file").set_input_files(backup)
+    expect(page.locator("#status")).to_have_text("Imported backup restored.")
+
+
 def verify_bundled(page, url, host):
     manifest_response = page.request.get(url.rstrip("/") + "/disc.json")
     assert manifest_response.ok, f"Disc manifest returned HTTP {manifest_response.status}"
@@ -153,6 +168,8 @@ def verify_bundled(page, url, host):
     expect(page.locator("#disc-cache")).to_contain_text("Disc saved on this device")
     assert transfers, "First load did not exercise the disc download"
     check_controls(page, "--webkit" not in sys.argv)
+    with tempfile.TemporaryDirectory() as directory:
+        import_backup(page, export_backup(page, directory))
     page.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide'))")
     expect(page.locator("#status")).to_contain_text("Progress saved")
     events = page.evaluate("window.playerLogs")
@@ -233,6 +250,17 @@ def run():
             page.click("#save")
             expect(page.locator("#status")).to_contain_text("Manual state saved")
             original = page.evaluate(counter_js)
+            backup = export_backup(page, tmp)
+            original_bytes = backup.read_bytes()
+            bad = Path(tmp) / "bad.vps1save"
+            bad.write_bytes(original_bytes[:-1] + bytes([original_bytes[-1] ^ 1]))
+            page.locator("#backup-file").set_input_files(bad)
+            expect(page.locator("#status")).to_contain_text("checksum failed")
+            assert page.evaluate(counter_js) == original
+            page.once("dialog", lambda dialog: dialog.dismiss())
+            page.locator("#backup-file").set_input_files(backup)
+            expect(page.locator("#import-save")).to_be_enabled()
+            assert page.evaluate(counter_js) == original
             print("Actual PS1 manual checkpoint counter:",original,flush=True)
             page.click("#pause")
             page.wait_for_function("("+counter_js+")() > "+str(original+45),polling=200)
@@ -242,6 +270,8 @@ def run():
             restored = page.evaluate(counter_js)
             print("Counter after manual rewind:",restored,flush=True)
             assert original <= restored < original+40, (original,restored)
+            import_backup(page, backup)
+            assert page.evaluate(counter_js) == original, "Backup did not restore the exported RAM counter"
             # Save proof of a later state and hide the page while it is playing.
             page.click("#pause")
             page.wait_for_function("("+counter_js+")() > "+str(original+45),polling=200)
@@ -273,6 +303,9 @@ def run():
             page.locator("#file").set_input_files(other)
             expect(page.locator("#status")).to_contain_text("Playing second",timeout=90000)
             page.wait_for_function("("+counter_js+")() >= 5000",polling=200)
+            page.locator("#backup-file").set_input_files(backup)
+            expect(page.locator("#status")).to_contain_text("matching game")
+            assert page.evaluate(counter_js) >= 5000
             expect(page.locator("#manual-time")).to_have_text("No save yet")
             choice = page.locator("#games").input_value()
             page.click("#save")
