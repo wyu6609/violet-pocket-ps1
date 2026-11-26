@@ -1,3 +1,5 @@
+import {log} from "./log.js";
+
 const keys = {ArrowUp:4,ArrowDown:5,ArrowLeft:6,ArrowRight:7,KeyZ:0,KeyX:8,KeyA:1,KeyS:9,KeyQ:10,KeyW:11,Digit1:12,Digit2:13,ShiftLeft:2,ShiftRight:2,Enter:3};
 export function controls(getCore) {
   const held = new Map();
@@ -87,9 +89,13 @@ export function controls(getCore) {
     press(e.code,keys[e.code]);
   });
   window.addEventListener("keyup", e => lift(e.code));
-  const release = () => { gestures.clear(); for (const src of [...held.keys()]) lift(src); };
+  const release = event => {
+    if (held.size) log("debug", "Held controls released", {sources:held.size, reason:event?.type || "player"});
+    gestures.clear();
+    for (const src of [...held.keys()]) lift(src);
+  };
   window.addEventListener("blur",release);
   window.addEventListener("pagehide",release);
-  document.addEventListener("visibilitychange",() => { if (document.hidden) release(); });
+  document.addEventListener("visibilitychange",event => { if (document.hidden) release(event); });
   return release;
 }

@@ -119,7 +119,7 @@ def check_controls(page, chromium):
     print("PASS: touch controls release emulator input and prevent label selection.", flush=True)
 
 
-def verify_bundled(page, url):
+def verify_bundled(page, url, events):
     manifest_response = page.request.get(url.rstrip("/") + "/disc.json")
     assert manifest_response.ok, f"Disc manifest returned HTTP {manifest_response.status}"
     manifest = manifest_response.json()
@@ -161,6 +161,12 @@ def verify_bundled(page, url):
     expect(page.locator("#status")).to_have_text("Latest autosave restored.", timeout=240000)
     expect(page.locator("#disc-cache")).to_contain_text("Disc loaded from this device")
     assert not transfers, f"Warm boot requested {len(transfers)} disc parts"
+    disc_events = [details for name, details in events if name == "Disc ready"]
+    assert len(disc_events) == 2, disc_events
+    assert disc_events[0]["downloadedBytes"] == manifest["size"], disc_events[0]
+    assert disc_events[1]["cachedBytes"] == manifest["size"] and disc_events[1]["downloadedBytes"] == 0, disc_events[1]
+    assert any(name == "Checkpoint saved" and details["reason"] == "pagehide" for name, details in events), events
+    assert any(name == "Checkpoint restored" and details["slot"] == "auto" for name, details in events), events
     print("PASS: refreshed with every disc URL blocked and zero disc network requests.", flush=True)
     print("PASS: released Crash disc booted with built-in BIOS, produced changing frames and restored a background checkpoint.", flush=True)
 
@@ -181,13 +187,20 @@ def run():
             browser = pw.chromium.launch(channel="chrome", args=["--enable-unsafe-swiftshader","--autoplay-policy=no-user-gesture-required"])
             page = browser.new_page(viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
         page.set_default_timeout(30000)
+        events = []
+        def collect_event(msg):
+            prefix = "[Violet Pocket PS1] "
+            if msg.text.startswith(prefix) and len(msg.args) == 2:
+                name, details = (arg.json_value() for arg in msg.args)
+                events.append((name[len(prefix):], details))
+        page.on("console", collect_event)
         page.on("pageerror",lambda err: print("Browser error:",err,flush=True))
         page.on("console",lambda msg: print("Console:",msg.text[:400],flush=True) if msg.type in ("warning","error") else None)
         page.on("requestfailed",lambda req: print("Failed request:",req.url,req.failure,flush=True))
         try:
             url = f"http://127.0.0.1:{host.server_port}/"
             if "--bundled" in sys.argv or "--live" in sys.argv:
-                verify_bundled(page, os.environ["PAGE_URL"] if "--live" in sys.argv else url)
+                verify_bundled(page, os.environ["PAGE_URL"] if "--live" in sys.argv else url, events)
                 return
             page.goto(url)
             expect(page.locator("#status")).to_contain_text("awaiting upload")
@@ -235,6 +248,8 @@ def run():
             page.locator("#file").set_input_files(other)
             expect(page.locator("#status")).to_contain_text("Game switch stopped")
             expect(page.locator("#games")).to_have_value("default")
+            assert any(name == "Checkpoint failed" and details["reason"] == "switch"
+                       and "QuotaExceededError" in details["error"] for name, details in events), events
             page.evaluate("window.undoFailure()")
             page.locator("#file").set_input_files(other)
             expect(page.locator("#status")).to_contain_text("Playing second",timeout=90000)

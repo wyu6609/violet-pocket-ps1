@@ -1,4 +1,5 @@
 import {discId,openLibrary,transact,read,write,rememberDisc,stateRecord,valid,lockGame} from "./storage.js";
+import {log, errorText} from "./log.js";
 import {launch} from "./engine.js";
 import {prepareDisc} from "./bundled-disc.js";
 import {controls} from "./input.js";
@@ -44,34 +45,46 @@ function unlockSound() {
 document.addEventListener("pointerdown",unlockSound,{capture:true});
 document.addEventListener("keydown",unlockSound,{capture:true});
 
-function save(slot="auto", existing) {
+async function save(slot="auto", reason="periodic", existing) {
   const s = session;
-  if (!s) return Promise.reject(Error("No active game."));
+  if (!s) throw Error("No active game.");
   // Capture and open the strict IndexedDB transaction before yielding to the browser.
   try {
     const record = existing ? {...existing,time:Date.now()} : stateRecord(s.core.gameManager.getState());
-    return write(db,"states",s.key + "/" + slot,record).then(() => {
-      s.slots[slot] = record;
-      if (session === s) { saveTimes(); buttonState(); }
+    await write(db,"states",s.key + "/" + slot,record);
+    s.slots[slot] = record;
+    const recovering = s.lastSaveError != null;
+    s.lastSaveError = null;
+    if (session === s) { saveTimes(); buttonState(); }
+    log(reason === "periodic" && !recovering ? "debug" : "info", "Checkpoint saved", {
+      slot, reason, bytes:record.bytes.byteLength, recovered:recovering
     });
-  } catch (err) { return Promise.reject(err); }
+  } catch (err) {
+    const error = errorText(err);
+    if (reason !== "periodic" || s.lastSaveError !== error) {
+      log("error", "Checkpoint failed", {slot, reason, error});
+    }
+    s.lastSaveError = error;
+    throw err;
+  }
 }
-function background() {
+function background(reason) {
   const s = session;
   if (!s || s.backgrounded) return;
   s.backgrounded = true;
   releaseKeys();
   s.core.pause();
   buttonState();
-  save().then(() => { if (session===s && s.core.paused) status("Paused. Progress saved on this device."); })
+  log("info", "Emulator paused", {reason});
+  save("auto",reason).then(() => { if (session===s && s.core.paused) status("Paused. Progress saved on this device."); })
     .catch(e => { s.backgrounded = false; status("Background save failed. " + e.message,true); });
 }
 document.addEventListener("visibilitychange",() => {
-  if (document.hidden) background();
+  if (document.hidden) background("visibilitychange");
   else if (session) session.backgrounded = false;
 });
-window.addEventListener("pagehide",background);
-document.addEventListener("freeze",background);
+window.addEventListener("pagehide",() => background("pagehide"));
+document.addEventListener("freeze",() => background("freeze"));
 window.addEventListener("pageshow",() => { if (session && !document.hidden) session.backgrounded=false; });
 setInterval(() => {
   const s = session;
@@ -85,6 +98,10 @@ async function boot(item, incoming, newBios=bios) {
   busy = true;
   buttonState();
   let unlock, pendingEngine, old = session;
+  let stage = "select disc";
+  const source = item?.choice === "default" ? "bundled" : item ? "local" : "missing";
+  const startedAt = performance.now();
+  log("info", "Boot requested", {source, disc:item?.id?.slice(0,12), format:item?.ext, bios:newBios ? "local" : "built-in"});
   try {
     lastChoice = item?.choice || "default";
     if (!item) throw Error("The bundled Crash Bandicoot disc is awaiting upload. You can load a local disc now.");
@@ -92,17 +109,22 @@ async function boot(item, incoming, newBios=bios) {
     if (!item.url && !file) file = await read(db,"discs", item.id);
     if (!item.url && !file) throw Error("Choose this disc again to reopen it.");
     const key = ["pcsx-rearmed-4.2.3",item.id,newBios?.id || "hle"].join("/");
-    if (old?.key === key) { $("games").value = old.choice; return; }
+    if (old?.key === key) { $("games").value = old.choice; log("debug", "Disc already active", {source}); return; }
+    stage = "open checkpoints";
     unlock = await lockGame(key);
     const saved = {};
     for (const slot of ["manual","auto"]) saved[slot] = await read(db,"states",key + "/" + slot);
     const slots = Object.entries(saved).filter(([,v])=>v).sort((a,b)=>b[1].time-a[1].time);
     const newest = slots.find(([,v])=>valid(v));
+    if (slots.length && slots[0] !== newest) {
+      log("warn", "Unreadable checkpoint", {slot:slots[0][0], fallback:newest?.[0] || null});
+    }
     if (slots.length && !newest) throw Error("This game's checkpoints are unreadable. Stored saves have been preserved.");
     if (old) {
       releaseKeys();
       old.core.pause();
-      try { await save(); }
+      stage = "save before disc switch";
+      try { await save("auto","switch"); }
       catch(e) { throw Error("Game switch stopped because your progress could not be saved. " + e.message); }
       old.unlock();
       session = null;
@@ -113,6 +135,7 @@ async function boot(item, incoming, newBios=bios) {
     let prepared;
     $("disc-cache").textContent = "";
     if (item.hashes) {
+      stage = "prepare bundled disc";
       screen(item.title, "Checking the saved disc on this device…");
       status("Opening disc…");
       prepared = await prepareDisc(db, item, ({ready,size,downloaded,stored}) => {
@@ -127,10 +150,17 @@ async function boot(item, incoming, newBios=bios) {
     }
     $("standby").hidden = true;
     status("Starting " + item.title + "…");
-    pendingEngine = launch($("mount"),{...item,file,prepared},newBios,volume);
+    stage = "start core";
+    pendingEngine = launch($("mount"),{...item,file,prepared},newBios,volume, () => {
+      status("Emulator runtime error. See the browser console for details.",true);
+    });
     engine = pendingEngine;
     const core = await pendingEngine.ready;
-    if (newest) core.gameManager.loadState(newest[1].bytes);
+    if (newest) {
+      stage = "restore checkpoint";
+      core.gameManager.loadState(newest[1].bytes);
+      log("info", "Checkpoint restored", {slot:newest[0], reason:"boot", savedAt:newest[1].time});
+    }
     session = {core,key,choice:item.choice,slots:saved,unlock,backgrounded:false};
     unlock = null;
     pendingEngine = null;
@@ -140,16 +170,19 @@ async function boot(item, incoming, newBios=bios) {
     let message = newest ? (newest[0]==="auto" ? "Latest autosave restored." : "Latest manual save restored.") : "Playing " + item.title + ".";
     if (newest && slots[0]!==newest) message += " The newer checkpoint was unreadable.";
     status(message);
+    log("info", "Emulator running", {source, restoredSlot:newest?.[0] || null, bootMs:Math.round(performance.now()-startedAt)});
     saveTimes();
-    if (document.hidden) background();
+    if (document.hidden) background("hidden at startup");
     if (incoming) {
       addTitle(item);
       $("games").value=item.choice;
       try { await rememberDisc(db,item,incoming); }
-      catch { status(message+" Storage is full. Reimport the disc on your next visit.",true); return; }
+      catch (err) { log("warn", "Local disc could not be stored", {error:errorText(err)}); status(message+" Storage is full. Reimport the disc on your next visit.",true); return; }
     }
+    stage = "store disc selection";
     await write(db,"preferences","current",item.choice);
   } catch(e) {
+    log("error", "Session setup failed", {source, stage, error:errorText(e)});
     if (pendingEngine) { pendingEngine.dispose(); engine=null; }
     if (session) $("games").value=session.choice;
     else screen(item?.title || "Crash Bandicoot",e.message,Boolean(item));
@@ -175,11 +208,11 @@ $("file").onchange = async e => {
     status("Identifying " + file.name + "…");
     const id = await discId(file);
     item = {id,choice:id,title:file.name.replace(/\.[^.]+$/,""),ext};
-  } catch(e) { status(e.message,true); }
+  } catch(e) { log("error", "Disc import failed", {error:errorText(e)}); status(e.message,true); }
   finally { busy=false; buttonState(); }
   if (item) await boot(item,file);
 };
-$("save").onclick = () => save("manual").then(()=>status("Manual state saved on this device.")).catch(e=>status("Save failed. "+e.message,true));
+$("save").onclick = () => save("manual","manual").then(()=>status("Manual state saved on this device.")).catch(e=>status("Save failed. "+e.message,true));
 $("load").onclick = async () => {
   if (busy || !session) return;
   busy=true; buttonState();
@@ -188,21 +221,23 @@ $("load").onclick = async () => {
     if (!valid(record)) throw Error("This manual state is unreadable.");
     releaseKeys();
     session.core.gameManager.loadState(record.bytes);
-    await save("auto",record);
+    log("info", "Checkpoint restored", {slot:"manual", reason:"manual", savedAt:record.time});
+    await save("auto","manual restore",record);
     status("Manual state restored.");
-  } catch(e) { status(e.message,true); }
+  } catch(e) { log("error", "Manual restore failed", {error:errorText(e)}); status(e.message,true); }
   finally { busy=false; buttonState(); }
 };
 $("pause").onclick = () => {
   const s=session;
   if (!s) return;
-  if (s.core.paused) { unlockSound(); s.backgrounded=false; s.core.play(); status("Playing."); }
-  else { releaseKeys(); s.core.pause(); save().then(()=>{if(session===s && s.core.paused)status("Paused. Progress saved.");}).catch(e=>status(e.message,true)); }
+  if (s.core.paused) { unlockSound(); s.backgrounded=false; s.core.play(); log("info", "Emulator resumed", {reason:"user"}); status("Playing."); }
+  else { releaseKeys(); s.core.pause(); log("info", "Emulator paused", {reason:"user"}); save("auto","pause").then(()=>{if(session===s && s.core.paused)status("Paused. Progress saved.");}).catch(e=>status(e.message,true)); }
   buttonState();
 };
 $("speed").onclick = () => {
   fast=!fast;
   session.core.gameManager.toggleFastForward(fast);
+  log("info", "Playback speed changed", {speed:fast ? 2 : 1});
   buttonState();
 };
 $("volume").oninput = e => {
@@ -245,10 +280,12 @@ $("bios-file").onchange = async e => {
     await write(db,"preferences","bios",next);
     bios=next;
     $("bios-label").textContent="Local BIOS: "+file.name;
-  } catch(e) { status(e.message,true); }
+    log("info", "Local BIOS selected");
+  } catch(e) { log("error", "BIOS import failed", {error:errorText(e)}); status(e.message,true); }
 };
 async function init() {
   try {
+    log("info", "Opening library");
     db=await openLibrary();
     const [titles,current,localBios,res]=await Promise.all([
       transact(db,"titles","readonly",tx=>tx.objectStore("titles").getAll()),
@@ -262,9 +299,11 @@ async function init() {
     if(bios) $("bios-label").textContent="Local BIOS: "+bios.name;
     busy=false;
     const choice=games.has(current)?current:"default";
+    log("info", "Library ready", {localDiscs:titles.length, bundledDisc:Boolean(bundled)});
     $("games").value=choice;
     await boot(byChoice(choice));
   } catch(e) {
+    log("error", "Library unavailable", {error:errorText(e)});
     screen("Library unavailable",e.message,true);
     $("retry").onclick=()=>location.reload();
     status("Browser storage or the disc library is unavailable. "+e.message,true);

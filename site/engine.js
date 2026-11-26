@@ -1,12 +1,15 @@
 // Each game owns its iframe, WebAssembly heap, audio context and emulator listeners.
 import {upstream} from "./runtime-path.js";
+import {log, errorText} from "./log.js";
 import {mountDisc} from "./bundled-disc.js";
-export function launch(mount, media, bios, volume) {
+export function launch(mount, media, bios, volume, onRuntimeError) {
   const frame = document.createElement("iframe");
   frame.src = "./engine.html";
   frame.title = "PlayStation display";
   frame.allow = "autoplay; fullscreen; gamepad";
   let stopped = false;
+  let running = false;
+  let lastFault;
   let timer;
   let poll;
   let gameURL;
@@ -17,6 +20,18 @@ export function launch(mount, media, bios, volume) {
     frame.onload = () => {
       if (stopped) return;
       const w = frame.contentWindow;
+      function reportFault(kind, error) {
+        if (stopped) return;
+        const message = errorText(error);
+        const fault = [running, kind, message].join(":");
+        if (lastFault !== fault) {
+          log("error", "Core runtime error", {kind, phase:running ? "playing" : "startup", error:message});
+          lastFault = fault;
+          if (running) onRuntimeError();
+        }
+      }
+      w.addEventListener("error", event => reportFault("exception", event.error || event.message));
+      log("info", "Loading emulator core", {core:"pcsx_rearmed"});
       // Blob URLs and an explicit filename also work for a File from the parent realm.
       gameURL = media.file ? w.URL.createObjectURL(media.file) : null;
       Object.assign(w, {
@@ -42,8 +57,9 @@ export function launch(mount, media, bios, volume) {
         biosURL = w.URL.createObjectURL(bios.file);
         w.EJS_externalFiles = {["/" + bios.name]:biosURL};
       }
-      w.EJS_onGameStart = () => { clear(); resolve(w.EJS_emulator); };
-      w.addEventListener("unhandledrejection", () => {
+      w.EJS_onGameStart = () => { clear(); running = true; resolve(w.EJS_emulator); };
+      w.addEventListener("unhandledrejection", event => {
+        reportFault("unhandled rejection", event.reason);
         if (!w.EJS_emulator?.started) failed("The emulator could not open this disc. Check the disc format and BIOS.");
       });
       const script = w.document.createElement("script");
@@ -63,7 +79,8 @@ export function launch(mount, media, bios, volume) {
     const core = frame.contentWindow?.EJS_emulator;
     if (core?.started) {
       core.pause();
-      try { core.gameManager.saveSaveFiles(); } catch {}
+      try { core.gameManager.saveSaveFiles(); }
+      catch (err) { log("warn", "Core save-file flush failed", {error:errorText(err)}); }
       try { core.Module.AL?.currentCtx?.audioCtx?.close()?.catch(()=>{}); } catch {}
     }
     frame.remove();
