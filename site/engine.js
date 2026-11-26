@@ -26,7 +26,7 @@ export function launch(mount, media, bios, volume) {
         EJS_color:"#a786da", EJS_volume:volume, EJS_CacheLimit:0,
         EJS_disableAutoLang:false, EJS_noAutoFocus:true,
         EJS_defaultOptions:{"virtual-gamepad":"disabled","menu-bar-button":"hidden"},
-        EJS_Buttons:{rightClick:false}
+        EJS_Buttons:{screenRecord:false}
       });
       if (media.prepared) {
         w.EJS_ready = () => {

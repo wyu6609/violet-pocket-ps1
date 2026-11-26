@@ -35,6 +35,15 @@ jobs:
             mkdir -p "site/runtime/$(dirname "$name")"
             curl --fail --location --retry 3 --max-time 90 "$base/$name" --output "site/runtime/$name"
           done
+          # EmulatorJS 4.2.3 probes recording formats even when recording is unavailable.
+          python - <<'PY'
+          from pathlib import Path
+          bundle = Path("site/runtime/emulator.min.js")
+          script = bundle.read_text()
+          probe = "MediaRecorder.isTypeSupported("
+          assert script.count(probe) == 1, "Review the recording capability check for this engine version."
+          bundle.write_text(script.replace(probe, "globalThis.MediaRecorder?.isTypeSupported?.("))
+          PY
           node --check site/runtime/loader.js
           node --check site/runtime/emulator.min.js
           echo 'export const upstream = new URL("./runtime/", location.href).href;' > site/runtime-path.js

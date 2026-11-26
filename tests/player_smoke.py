@@ -131,7 +131,11 @@ def verify_bundled(page, url):
     transfers = []
     page.on("request", lambda req: transfers.append(req.url) if "/media/" in req.url else None)
     page.goto(url)
-    expect(page.locator("#status")).to_have_text("Playing Crash Bandicoot.", timeout=240000)
+    page.wait_for_function("""() => {
+      const s = document.getElementById("status");
+      return s.classList.contains("error") || s.textContent === "Playing Crash Bandicoot.";
+    }""", timeout=240000)
+    assert page.locator("#status").text_content() == "Playing Crash Bandicoot."
     frame = page.frame_locator("iframe").locator("canvas").first
     expect(frame).to_be_visible()
     first_frame = None
