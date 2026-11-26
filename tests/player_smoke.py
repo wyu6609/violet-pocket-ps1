@@ -119,7 +119,7 @@ def check_controls(page, chromium):
     print("PASS: touch controls release emulator input and prevent label selection.", flush=True)
 
 
-def verify_bundled(page, url, events):
+def verify_bundled(page, url):
     manifest_response = page.request.get(url.rstrip("/") + "/disc.json")
     assert manifest_response.ok, f"Disc manifest returned HTTP {manifest_response.status}"
     manifest = manifest_response.json()
@@ -155,12 +155,14 @@ def verify_bundled(page, url, events):
     check_controls(page, "--webkit" not in sys.argv)
     page.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide'))")
     expect(page.locator("#status")).to_contain_text("Progress saved")
+    events = page.evaluate("window.playerLogs")
     transfers.clear()
     page.route("**/media/*.bin", lambda route: route.abort())
     page.reload()
     expect(page.locator("#status")).to_have_text("Latest autosave restored.", timeout=240000)
     expect(page.locator("#disc-cache")).to_contain_text("Disc loaded from this device")
     assert not transfers, f"Warm boot requested {len(transfers)} disc parts"
+    events.extend(page.evaluate("window.playerLogs"))
     disc_events = [details for name, details in events if name == "Disc ready"]
     assert len(disc_events) == 2, disc_events
     assert disc_events[0]["downloadedBytes"] == manifest["size"], disc_events[0]
@@ -187,20 +189,27 @@ def run():
             browser = pw.chromium.launch(channel="chrome", args=["--enable-unsafe-swiftshader","--autoplay-policy=no-user-gesture-required"])
             page = browser.new_page(viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
         page.set_default_timeout(30000)
-        events = []
-        def collect_event(msg):
-            prefix = "[Violet Pocket PS1] "
-            if msg.text.startswith(prefix) and len(msg.args) == 2:
-                name, details = (arg.json_value() for arg in msg.args)
-                events.append((name[len(prefix):], details))
-        page.on("console", collect_event)
+        # Capture at emission time so assertions cannot race asynchronous DevTools handles.
+        page.add_init_script("""(() => {
+          const prefix = "[Violet Pocket PS1] ";
+          window.playerLogs = [];
+          for (const level of ["debug", "info", "warn", "error"]) {
+            const original = console[level].bind(console);
+            console[level] = (...args) => {
+              if (typeof args[0] === "string" && args[0].startsWith(prefix)) {
+                window.playerLogs.push([args[0].slice(prefix.length), args[1]]);
+              }
+              original(...args);
+            };
+          }
+        })();""")
         page.on("pageerror",lambda err: print("Browser error:",err,flush=True))
         page.on("console",lambda msg: print("Console:",msg.text[:400],flush=True) if msg.type in ("warning","error") else None)
         page.on("requestfailed",lambda req: print("Failed request:",req.url,req.failure,flush=True))
         try:
             url = f"http://127.0.0.1:{host.server_port}/"
             if "--bundled" in sys.argv or "--live" in sys.argv:
-                verify_bundled(page, os.environ["PAGE_URL"] if "--live" in sys.argv else url, events)
+                verify_bundled(page, os.environ["PAGE_URL"] if "--live" in sys.argv else url)
                 return
             page.goto(url)
             expect(page.locator("#status")).to_contain_text("awaiting upload")
@@ -248,6 +257,7 @@ def run():
             page.locator("#file").set_input_files(other)
             expect(page.locator("#status")).to_contain_text("Game switch stopped")
             expect(page.locator("#games")).to_have_value("default")
+            events = page.evaluate("window.playerLogs")
             assert any(name == "Checkpoint failed" and details["reason"] == "switch"
                        and "QuotaExceededError" in details["error"] for name, details in events), events
             page.evaluate("window.undoFailure()")
