@@ -1,14 +1,18 @@
 """Exercise the production UI and actual WebAssembly core using an original test ROM."""
 import functools
 import hashlib
+import io
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
 from pathlib import Path
 import struct
+import sys
 import tempfile
 import threading
 from playwright.sync_api import sync_playwright, expect
+from PIL import Image
+from time import monotonic
 
 
 def test_disc(variant):
@@ -73,6 +77,34 @@ counter_js = """() => {
 }"""
 
 
+def verify_bundled(page, url):
+    manifest = json.loads(Path("site/disc.json").read_text())
+    if not manifest:
+        print("No release disc to test.")
+        return
+    page.goto(url)
+    expect(page.locator("#status")).to_have_text("Playing Crash Bandicoot.", timeout=240000)
+    frame = page.frame_locator("iframe").locator("canvas").first
+    expect(frame).to_be_visible()
+    first_frame = None
+    deadline = monotonic() + 100
+    while monotonic() < deadline:
+        shot = Image.open(io.BytesIO(frame.screenshot())).convert("RGB").resize((80, 60))
+        if len(set(shot.getdata())) >= 32:
+            pixels = shot.tobytes()
+            if first_frame is not None and pixels != first_frame:
+                break
+            first_frame = pixels
+        page.wait_for_timeout(750)
+    else:
+        raise AssertionError("The released disc did not render two distinct game frames.")
+    page.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide'))")
+    expect(page.locator("#status")).to_contain_text("Progress saved")
+    page.reload()
+    expect(page.locator("#status")).to_have_text("Latest autosave restored.", timeout=240000)
+    print("PASS: released Crash disc booted with built-in BIOS, produced changing frames and restored a background checkpoint.", flush=True)
+
+
 def run():
     rom = test_disc(10)
     game_id = hashlib.sha256(hashlib.sha256(rom).digest()).hexdigest()
@@ -82,14 +114,18 @@ def run():
     host.manifest = json.dumps({"url":"test.exe","ext":"exe","id":game_id}).encode()
     threading.Thread(target=host.serve_forever,daemon=True).start()
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
-        browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader","--autoplay-policy=no-user-gesture-required"])
+        browser = pw.chromium.launch(channel="chrome", args=["--enable-unsafe-swiftshader","--autoplay-policy=no-user-gesture-required"])
         page = browser.new_page(viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
         page.set_default_timeout(30000)
         page.on("pageerror",lambda err: print("Browser error:",err,flush=True))
         page.on("console",lambda msg: print("Console:",msg.text[:400],flush=True) if msg.type in ("warning","error") else None)
         page.on("requestfailed",lambda req: print("Failed request:",req.url,req.failure,flush=True))
         try:
-            page.goto(f"http://127.0.0.1:{host.server_port}/")
+            url = f"http://127.0.0.1:{host.server_port}/"
+            if "--bundled" in sys.argv:
+                verify_bundled(page, url)
+                return
+            page.goto(url)
             expect(page.locator("#status")).to_contain_text("awaiting upload")
             expect(page.locator("#pad")).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
