@@ -24,3 +24,11 @@ aside>section,aside>details{padding:1rem 1.1rem}aside>*+*{border-top:1px solid v
 @media (hover: none) {
   #pad button:not(.held):hover { background: #28252f; }
 }
+
+#diag-summary{grid-template-columns:auto minmax(0,1fr);align-items:start}
+#diag-summary dd{overflow-wrap:anywhere}
+#diag-events{font-size:.88rem;padding-left:1.3rem;max-height:14rem;overflow:auto}
+#diag-events li{margin:.4rem 0}
+#copy-report{margin-top:.75rem}
+#report-text{width:100%;min-height:8rem;padding:.5rem;color:inherit;background:var(--bg);font-size:16px}
+#copy-result:empty,#offline-status:empty{display:none}

@@ -2,6 +2,7 @@ import {discId,openLibrary,transact,read,write,rememberDisc,stateRecord,valid,lo
 import {log, errorText} from "./log.js";
 import {launch} from "./engine.js";
 import {prepareDisc} from "./bundled-disc.js";
+import {setupDiagnostics} from "./diagnostics.js";
 import {readHistory,writeAutosave,latestCheckpoint} from "./history.js";
 import {downloadCheckpoint,readBackup} from "./backups.js";
 import {offlineStatus} from "./offline.js";
@@ -411,6 +412,7 @@ async function init() {
     buttonState();
   }
 }
+setupDiagnostics();
 historyOptions();
 buttonState();
 init();

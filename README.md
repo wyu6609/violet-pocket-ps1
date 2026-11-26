@@ -28,3 +28,13 @@ Serve `site/` via localhost or HTTPS. Development loads the pinned engine from t
 The browser smoke test runs an original PS-X executable on the actual core, checks game RAM across a save and load, and exercises per-game switching, reload, background events and storage failure. The test program runs only in the test browser.
 
 [EmulatorJS 4.2.3 source and license](https://github.com/EmulatorJS/EmulatorJS/tree/v4.2.3) · [PCSX-ReARMed source and license](https://github.com/EmulatorJS/pcsx_rearmed) · [EmulatorJS core build scripts](https://github.com/EmulatorJS/build)
+
+## Offline play, backups, and recovery
+
+Open the player online and wait for **Ready offline** before disconnecting. The browser stores the player and its pinned core in Cache Storage and keeps disc parts in IndexedDB. Browser data removal or storage eviction can remove them. Imported discs and local BIOS files must also be present on the device.
+
+**Export save** downloads the current position as a `.vps1save` file. On another device, open the same game with the same core and BIOS, then choose **Import save**. The player checks the file before asking to restore it. Import replaces the current autosave and preserves the manual slot.
+
+**Autosave history** lists up to three earlier checkpoints per game and BIOS, spaced at least five minutes apart. The current autosave still updates every ten seconds while playing and when the page is backgrounded. Boot tries the newest readable checkpoint, including history.
+
+Open **Diagnostics** to see disc downloads, offline readiness, the last checkpoint, estimated site storage, and the latest error. **Copy report** includes recent events. The latest error is retained for the browser tab; ROM, BIOS, and save contents are excluded.

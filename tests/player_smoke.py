@@ -134,6 +134,35 @@ def import_backup(page, backup):
     expect(page.locator("#status")).to_have_text("Imported backup restored.")
 
 
+def verify_diagnostics(page):
+    panel = page.locator("#diagnostics")
+    assert not panel.evaluate("el=>el.open")
+    panel.locator("summary").first.click()
+    summary = page.locator("#diag-summary")
+    expect(summary).to_contain_text("Ready offline")
+    expect(summary).to_contain_text("0 MB downloaded")
+    expect(summary).to_contain_text("Checkpoint restored")
+    expect(summary).to_contain_text("estimated site quota")
+    if "--webkit" not in sys.argv:
+        page.context.grant_permissions(["clipboard-read","clipboard-write"])
+        page.click("#copy-report")
+        expect(page.locator("#copy-result")).to_have_text("Report copied.")
+        copied = page.evaluate("navigator.clipboard.readText()")
+        assert "Checkpoint restored" in copied and "Violet Pocket PS1" in copied
+    # The fallback must work without clipboard permission, including on mobile.
+    page.evaluate("""() => Object.defineProperty(navigator,'clipboard',{
+      configurable:true,value:{writeText:()=>Promise.reject(new Error("Denied"))}
+    })""")
+    page.click("#copy-report")
+    fallback = page.locator("#report-text")
+    expect(fallback).to_be_visible()
+    report = fallback.input_value()
+    assert "Disc ready" in report and "Checkpoint restored" in report and len(report) < 50000
+    assert fallback.evaluate("el=>el.selectionEnd-el.selectionStart") == len(report)
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    print("PASS: on-device diagnostics, cache usage, restore details and copy fallback.",flush=True)
+
+
 def verify_bundled(page, url, host):
     manifest_response = page.request.get(url.rstrip("/") + "/disc.json")
     assert manifest_response.ok, f"Disc manifest returned HTTP {manifest_response.status}"
@@ -200,6 +229,7 @@ def verify_bundled(page, url, host):
     page.once("dialog",lambda dialog: dialog.accept())
     page.click("#restore-history")
     expect(page.locator("#status")).to_have_text("Earlier autosave restored.")
+    verify_diagnostics(page)
     print("PASS: restored an earlier Crash checkpoint through the offline history picker.",flush=True)
     print("PASS: fresh offline navigation booted the player, core and stored disc and restored the checkpoint.", flush=True)
     print("PASS: released Crash disc booted with built-in BIOS, produced changing frames and restored a background checkpoint.", flush=True)
@@ -374,6 +404,8 @@ def run():
             expect(page.locator("#status")).to_contain_text("Latest autosave restored",timeout=90000)
             expect(page.locator("#manual-time")).not_to_have_text("No save yet")
             verify_history(page,url)
+            page.locator("#diagnostics > summary").click()
+            expect(page.locator("#diag-summary")).to_contain_text("Save import failed")
             print("PASS: default boot, real game progress, 10s autosave, manual rewind, background checkpoint, reopen, save failure, game isolation and touch layout.",flush=True)
         except Exception:
             print("Player status:",page.locator("#status").all_text_contents(),flush=True)
