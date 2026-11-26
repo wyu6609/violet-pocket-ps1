@@ -142,7 +142,11 @@ def verify_diagnostics(page):
     expect(summary).to_contain_text("Ready offline")
     expect(summary).to_contain_text("0 MB downloaded")
     expect(summary).to_contain_text("Checkpoint restored")
-    expect(summary).to_contain_text("estimated site quota")
+    quota = page.evaluate("""async () => {
+      try { return (await navigator.storage?.estimate?.())?.quota || 0; } catch { return 0; }
+    }""")
+    expect(summary).to_contain_text("estimated site quota" if quota > 0 else "Site quota unavailable")
+    expect(summary).to_contain_text(re.compile("MB (site storage used|of disc stored)"))
     if "--webkit" not in sys.argv:
         page.context.grant_permissions(["clipboard-read","clipboard-write"])
         page.click("#copy-report")

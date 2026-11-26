@@ -8,7 +8,13 @@ function describe(entry) {
 
 export function setupDiagnostics() {
   const panel = $("diagnostics");
-  let storage = "Estimate unavailable";
+  let estimate;
+  function storageSummary(disc) {
+    const usage = Number.isFinite(estimate?.usage) ? mb(estimate.usage) + " site storage used" :
+      Number.isFinite(disc?.storedBytes) ? mb(disc.storedBytes) + " of disc stored" : "Site usage unavailable";
+    const quota = estimate?.quota > 0 ? mb(estimate.quota) + " estimated site quota" : "Site quota unavailable";
+    return usage + " · " + quota;
+  }
   function summary() {
     const {disc,checkpoint,issue} = journal;
     return {
@@ -17,7 +23,7 @@ export function setupDiagnostics() {
         "No bundled disc measured",
       Offline:$("offline-status").textContent || "Checking",
       Checkpoint:checkpoint ? describe(checkpoint) + " (" + checkpoint.fields.slot + ", " + checkpoint.fields.reason + ")" : "None this session",
-      Storage:storage,
+      Storage:storageSummary(disc),
       "Latest error":issue ? describe(issue) + " · " + (issue.fields.error || issue.fields.stage || "") : "None recorded"
     };
   }
@@ -43,10 +49,8 @@ export function setupDiagnostics() {
     if (!panel.open) return;
     render();
     try {
-      const estimate = await navigator.storage?.estimate?.();
-      storage = Number.isFinite(estimate?.usage) && Number.isFinite(estimate?.quota) ?
-        mb(estimate.usage) + " used of " + mb(estimate.quota) + " estimated site quota" : "Estimate unavailable";
-    } catch { storage = "Estimate unavailable"; }
+      estimate = await navigator.storage?.estimate?.();
+    } catch { estimate = undefined; }
     render();
   });
   diagnostics.addEventListener("change",render);
