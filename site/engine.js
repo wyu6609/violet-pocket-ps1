@@ -1,0 +1,62 @@
+// Each game owns its iframe, WebAssembly heap, audio context and emulator listeners.
+import {upstream} from "./runtime-path.js";
+export function launch(mount, media, bios, volume) {
+  const frame = document.createElement("iframe");
+  frame.src = "./engine.html";
+  frame.title = "PlayStation display";
+  frame.allow = "autoplay; fullscreen; gamepad";
+  let stopped = false;
+  let timer;
+  let poll;
+  let gameURL;
+  let biosURL;
+  const clear = () => { clearTimeout(timer); clearInterval(poll); };
+  const ready = new Promise((resolve,reject) => {
+    function failed(message) { clear(); reject(Error(message)); }
+    frame.onload = () => {
+      if (stopped) return;
+      const w = frame.contentWindow;
+      // Blob URLs and an explicit filename also work for a File from the parent realm.
+      gameURL = media.file ? w.URL.createObjectURL(media.file) : null;
+      Object.assign(w, {
+        EJS_player:"#game", EJS_core:"pcsx_rearmed", EJS_gameUrl:gameURL || media.url,
+        EJS_gameName:media.id + "." + media.ext,
+        EJS_pathtodata:upstream, EJS_startOnLoaded:true, EJS_threads:false,
+        EJS_color:"#a786da", EJS_volume:volume, EJS_CacheLimit:0,
+        EJS_disableAutoLang:false, EJS_noAutoFocus:true,
+        EJS_defaultOptions:{"virtual-gamepad":"disabled","menu-bar-button":"hidden"},
+        EJS_Buttons:{rightClick:false}
+      });
+      if (bios) {
+        biosURL = w.URL.createObjectURL(bios.file);
+        w.EJS_externalFiles = {["/" + bios.name]:biosURL};
+      }
+      w.EJS_onGameStart = () => { clear(); resolve(w.EJS_emulator); };
+      w.addEventListener("unhandledrejection", () => {
+        if (!w.EJS_emulator?.started) failed("The emulator could not open this disc. Check the disc format and BIOS.");
+      });
+      const script = w.document.createElement("script");
+      script.src = upstream + "loader.js";
+      script.onerror = () => failed("Emulator download failed. Check your connection and try again.");
+      w.document.head.append(script);
+      poll = setInterval(() => {
+        if (w.EJS_emulator?.failedToStart) failed(w.EJS_emulator.textElem?.textContent || "The disc could not start.");
+      }, 350);
+    };
+    timer = setTimeout(() => failed("Disc loading timed out. Check your connection or try a compressed CHD."), 240000);
+    mount.replaceChildren(frame);
+  });
+  return {ready, dispose() {
+    stopped = true;
+    clear();
+    const core = frame.contentWindow?.EJS_emulator;
+    if (core?.started) {
+      core.pause();
+      try { core.gameManager.saveSaveFiles(); } catch {}
+      try { core.Module.AL?.currentCtx?.audioCtx?.close()?.catch(()=>{}); } catch {}
+    }
+    frame.remove();
+    if (gameURL) URL.revokeObjectURL(gameURL);
+    if (biosURL) URL.revokeObjectURL(biosURL);
+  }};
+}

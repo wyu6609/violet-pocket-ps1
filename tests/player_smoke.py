@@ -1,0 +1,163 @@
+"""Exercise the production UI and actual WebAssembly core using an original test ROM."""
+import functools
+import hashlib
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
+import re
+from pathlib import Path
+import struct
+import tempfile
+import threading
+from playwright.sync_api import sync_playwright, expect
+
+
+def test_disc(variant):
+    # PS-X EXE writes a marker and a running counter to emulated PlayStation RAM.
+    # The delay loop keeps the counter readable across a resumed animation frame.
+    instructions = [
+        0x3c088002,                     # lui t0, 0x8002
+        0x3c093153, 0x35295056,         # "VPS1" in little endian
+        0xad090000,                     # sw t1, 0(t0)
+        0x3c094b43, 0x35294843,         # "CHCK"
+        0xad090004,                     # sw t1, 4(t0)
+        0x240a0000 | variant,           # starting counter
+        0xad0a0008,                     # loop: sw t2, 8(t0)
+        0x3c0b0002,                     # delay = 131072
+        0x256bffff, 0x1560fffe, 0,      # decrement and branch
+        0x254a0001, 0x1000fff9, 0,      # counter++, branch to loop
+    ]
+    header = bytearray(2048)
+    header[:8] = b"PS-X EXE"
+    for offset, value in [(0x10,0x80010000),(0x18,0x80010000),(0x1c,2048),(0x30,0x801fff00)]:
+        struct.pack_into("<I",header,offset,value)
+    body = struct.pack("<"+"I"*len(instructions),*instructions)
+    return bytes(header) + body.ljust(2048,b"\0")
+
+
+class PlayerServer(SimpleHTTPRequestHandler):
+    def do_GET(self):
+        name = self.path.partition("?")[0]
+        if name in ("/disc.json","/test.exe") and self.server.with_disc:
+            body = self.server.rom if name == "/test.exe" else self.server.manifest
+            self.send_response(200)
+            self.send_header("Content-Type","application/octet-stream" if name.endswith("exe") else "application/json")
+            self.send_header("Content-Length",str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            super().do_GET()
+
+    def do_HEAD(self):
+        if self.path == "/test.exe":
+            self.send_response(200)
+            self.send_header("Content-Length",str(len(self.server.rom)))
+            self.end_headers()
+        else:
+            super().do_HEAD()
+
+    def log_message(self, *args):
+        pass
+
+
+counter_js = """() => {
+  const emu = document.querySelector('iframe')?.contentWindow.EJS_emulator;
+  if (!emu?.started) return -1;
+  const bytes = emu.gameManager.getState();
+  const marker = [86,80,83,49,67,72,67,75];
+  let at = -1;
+  while ((at = bytes.indexOf(marker[0],at+1)) >= 0) {
+    if (marker.every((n,i)=>bytes[at+i]===n))
+      return new DataView(bytes.buffer,bytes.byteOffset+at+8,4).getUint32(0,true);
+  }
+  return -1;
+}"""
+
+
+def run():
+    rom = test_disc(10)
+    game_id = hashlib.sha256(hashlib.sha256(rom).digest()).hexdigest()
+    host = ThreadingHTTPServer(("127.0.0.1",0),functools.partial(PlayerServer,directory="site"))
+    host.with_disc = False
+    host.rom = rom
+    host.manifest = json.dumps({"url":"test.exe","ext":"exe","id":game_id}).encode()
+    threading.Thread(target=host.serve_forever,daemon=True).start()
+    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
+        browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader","--autoplay-policy=no-user-gesture-required"])
+        page = browser.new_page(viewport={"width":390,"height":844},has_touch=True,is_mobile=True)
+        page.set_default_timeout(30000)
+        page.on("pageerror",lambda err: print("Browser error:",err,flush=True))
+        page.on("console",lambda msg: print("Console:",msg.text[:400],flush=True) if msg.type in ("warning","error") else None)
+        page.on("requestfailed",lambda req: print("Failed request:",req.url,req.failure,flush=True))
+        try:
+            page.goto(f"http://127.0.0.1:{host.server_port}/")
+            expect(page.locator("#status")).to_contain_text("awaiting upload")
+            expect(page.locator("#pad")).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            host.with_disc = True
+            page.reload()
+            expect(page.locator("#save")).to_be_enabled(timeout=90000)
+            page.wait_for_function("("+counter_js+")() >= 10",timeout=30000,polling=200)
+            expect(page.locator("#auto-time")).not_to_have_text("No save yet",timeout=16000)
+            page.click("#pause")
+            page.click("#save")
+            expect(page.locator("#status")).to_contain_text("Manual state saved")
+            original = page.evaluate(counter_js)
+            print("Actual PS1 manual checkpoint counter:",original,flush=True)
+            page.click("#pause")
+            page.wait_for_function("("+counter_js+")() > "+str(original+45),polling=200)
+            page.click("#load")
+            expect(page.locator("#status")).to_have_text("Manual state restored.")
+            page.click("#pause")
+            restored = page.evaluate(counter_js)
+            print("Counter after manual rewind:",restored,flush=True)
+            assert original <= restored < original+40, (original,restored)
+            # Save proof of a later state and hide the page while it is playing.
+            page.click("#pause")
+            page.wait_for_function("("+counter_js+")() > "+str(original+45),polling=200)
+            page.evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide'))")
+            expect(page.locator("#pause")).to_have_text("Resume")
+            expect(page.locator("#status")).to_contain_text("Progress saved")
+            hidden = page.evaluate(counter_js)
+            page.reload()
+            expect(page.locator("#status")).to_contain_text("Latest autosave restored",timeout=90000)
+            page.wait_for_function("("+counter_js+")() >= "+str(hidden),polling=200)
+            # Simulate storage exhaustion through the browser's actual transaction path.
+            other = Path(tmp) / "second.exe"
+            other.write_bytes(test_disc(5000))
+            page.evaluate("""() => {
+              const original = IDBDatabase.prototype.transaction;
+              window.undoFailure = () => { IDBDatabase.prototype.transaction = original; };
+              IDBDatabase.prototype.transaction = function(stores,mode,...rest) {
+                if(stores === "states" && mode === "readwrite") throw new DOMException("Storage full","QuotaExceededError");
+                return original.call(this,stores,mode,...rest);
+              };
+            }""")
+            page.locator("#file").set_input_files(other)
+            expect(page.locator("#status")).to_contain_text("Game switch stopped")
+            expect(page.locator("#games")).to_have_value("default")
+            page.evaluate("window.undoFailure()")
+            page.locator("#file").set_input_files(other)
+            expect(page.locator("#status")).to_contain_text("Playing second",timeout=90000)
+            page.wait_for_function("("+counter_js+")() >= 5000",polling=200)
+            expect(page.locator("#manual-time")).to_have_text("No save yet")
+            choice = page.locator("#games").input_value()
+            page.click("#save")
+            expect(page.locator("#status")).to_contain_text("Manual state saved")
+            page.reload()
+            expect(page.locator("#status")).to_have_text(re.compile("Latest (manual save|autosave) restored"),timeout=90000)
+            expect(page.locator("#games")).to_have_value(choice)
+            page.select_option("#games","default")
+            expect(page.locator("#status")).to_contain_text("Latest autosave restored",timeout=90000)
+            expect(page.locator("#manual-time")).not_to_have_text("No save yet")
+            print("PASS: default boot, real game progress, 10s autosave, manual rewind, background checkpoint, reopen, save failure, game isolation and touch layout.",flush=True)
+        except Exception:
+            print("Player status:",page.locator("#status").text_content(),flush=True)
+            print("Core display:",[f.locator("body").inner_text()[:300] for f in page.frames[1:]],flush=True)
+            raise
+        finally:
+            browser.close()
+            host.shutdown()
+
+
+if __name__ == "__main__":
+    run()

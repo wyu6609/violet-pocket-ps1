@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#181620">
+  <title>Violet Pocket PS1</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236f46d3'/%3E%3Ccircle cx='16' cy='16' r='9' stroke='white' fill='none' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='2' fill='white'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="mast"><div class="brand"><span class="logo" aria-hidden="true"></span>Violet Pocket <b>PS1</b></div>
+    <a href="https://github.com/wyu6609/violet-pocket-ps1" target="_blank" rel="noopener">Source ↗</a></header>
+  <main>
+    <div class="heading"><div><p class="eyebrow">PlayStation</p><h1>Game room</h1></div>
+      <button id="import" class="primary"><span aria-hidden="true">＋</span> Load disc</button></div>
+    <input id="file" type="file" accept=".chd,.iso,.pbp,.bin,.zip,.7z,.exe" hidden>
+    <div class="layout">
+      <section id="player" aria-label="PlayStation player">
+        <div id="screen"><div id="mount"></div><div id="standby"><div class="disc" aria-hidden="true"></div><h2 id="screen-title">Opening library</h2><p id="screen-note">Checking this browser for your last session.</p><button id="retry" hidden>Try again</button></div></div>
+        <div id="pad" aria-label="Touch controller" hidden>
+          <div class="shoulders"><div><button data-button="12">L2</button><button data-button="10">L1</button></div><div><button data-button="11">R1</button><button data-button="13">R2</button></div></div>
+          <div class="padrow"><div class="diamond"><button class="north" data-button="4" aria-label="Up">▲</button><button class="west" data-button="6" aria-label="Left">◀</button><button class="east" data-button="7" aria-label="Right">▶</button><button class="south" data-button="5" aria-label="Down">▼</button></div>
+          <div class="system"><button data-button="2">Select</button><button data-button="3">Start</button></div>
+          <div class="diamond faces"><button class="north" data-button="9" aria-label="Triangle">△</button><button class="west" data-button="1" aria-label="Square">□</button><button class="east" data-button="8" aria-label="Circle">○</button><button class="south" data-button="0" aria-label="Cross">×</button></div></div>
+        </div>
+        <div class="transport"><button id="pause" disabled>Pause</button><button id="speed" aria-pressed="false" disabled>2× speed</button><button id="pad-toggle" aria-pressed="false">Controls</button><button id="expand">Fullscreen</button></div>
+      </section>
+      <aside>
+        <section><h2>Disc library</h2><label class="muted" for="games">Selected game</label><select id="games"><option value="default">Crash Bandicoot</option></select>
+          <p id="status" role="status">Opening library…</p></section>
+        <section><h2>Save states</h2><div class="save-row"><span>Autosave</span><output id="auto-time">No save yet</output></div><div class="save-row"><span>Manual</span><output id="manual-time">No save yet</output></div>
+          <div class="actions"><button id="save" disabled>Save state</button><button id="load" disabled>Load state</button></div></section>
+        <section><label class="volume" for="volume"><b>Volume</b><output id="level">65%</output></label><input id="volume" type="range" min="0" max="100" value="65"></section>
+        <details><summary>Controls & BIOS</summary><dl><dt>D-pad</dt><dd>Arrow keys</dd><dt>× / ○ / □ / △</dt><dd>Z / X / A / S</dd><dt>L1 / R1 · L2 / R2</dt><dd>Q / W · 1 / 2</dd><dt>Start / Select</dt><dd>Enter / Shift</dd></dl><p id="bios-label">Using built-in BIOS emulation.</p><button id="bios-button">Use a local BIOS</button><input id="bios-file" type="file" accept=".bin" hidden></details>
+      </aside>
+    </div>
+  </main>
+</body></html>

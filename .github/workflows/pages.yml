@@ -1,0 +1,69 @@
+name: Publish PS1 player
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  release:
+    types: [published, edited]
+permissions: {}
+jobs:
+  refresh:
+    if: github.event_name == 'release' && github.event.release.tag_name == 'crash-disc'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Rebuild from the current main branch with the new disc
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
+  build:
+    if: github.event_name != 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package the pinned PlayStation emulator
+        shell: bash
+        run: |
+          set -eu
+          base=https://cdn.emulatorjs.org/4.2.3/data
+          for name in loader.js emulator.min.js emulator.min.css compression/extract7z.js compression/extractzip.js cores/reports/pcsx_rearmed.json cores/pcsx_rearmed-wasm.data cores/pcsx_rearmed-legacy-wasm.data; do
+            mkdir -p "site/runtime/$(dirname "$name")"
+            curl --fail --location --retry 3 --max-time 90 "$base/$name" --output "site/runtime/$name"
+          done
+          node --check site/runtime/loader.js
+          node --check site/runtime/emulator.min.js
+          echo 'export const upstream = new URL("./runtime/", location.href).href;' > site/runtime-path.js
+      - name: Check game execution and save recovery in Chromium
+        run: |
+          python -m pip install -q playwright==1.55.0
+          python -m playwright install --with-deps chromium > /tmp/browser-install.log
+          python tests/player_smoke.py
+      - name: Include the published disc if available
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if ! command -v chdman > /dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq mame-tools > /tmp/chd-tools.log
+          fi
+          python scripts/publish_disc.py
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: publish
