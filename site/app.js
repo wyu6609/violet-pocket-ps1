@@ -2,6 +2,7 @@ import {discId,openLibrary,transact,read,write,rememberDisc,stateRecord,valid,lo
 import {log, errorText} from "./log.js";
 import {launch} from "./engine.js";
 import {prepareDisc} from "./bundled-disc.js";
+import {readHistory,writeAutosave,latestCheckpoint} from "./history.js";
 import {downloadCheckpoint,readBackup} from "./backups.js";
 import {offlineStatus} from "./offline.js";
 import {controls} from "./input.js";
@@ -27,6 +28,7 @@ function buttonState() {
   for (const key of ["games","import","bios-button"]) $(key).disabled = busy;
   for (const key of ["save","pause","speed","export-save","import-save"]) $(key).disabled = busy || !session;
   $("load").disabled = busy || !session?.slots.manual;
+  $("history-slot").disabled = $("restore-history").disabled = busy || !session?.history.length;
   $("pause").textContent = session?.core.paused ? "Resume" : "Pause";
   $("speed").setAttribute("aria-pressed",String(fast));
 }
@@ -36,6 +38,18 @@ function saveTimes() {
     $(key+"-time").textContent = time ? new Date(time).toLocaleTimeString([], {hour:"numeric",minute:"2-digit",second:"2-digit"}) : "No save yet";
     $(key+"-time").title = time ? new Date(time).toLocaleString() : "";
   }
+}
+function historyOptions() {
+  const select = $("history-slot");
+  const previous = select.selectedOptions[0]?.dataset.time;
+  select.replaceChildren();
+  for (const entry of session?.history || []) {
+    const option = new Option(new Date(entry.time).toLocaleString(),entry.slot);
+    option.dataset.time = String(entry.time);
+    option.selected = option.dataset.time === previous;
+    select.add(option);
+  }
+  if (!select.length) select.add(new Option("No earlier checkpoints yet",""));
 }
 function addTitle(item) {
   if (!games.has(item.id)) $("games").add(new Option(item.title,item.id));
@@ -54,7 +68,13 @@ async function save(slot="auto", reason="periodic", existing) {
   // Capture and open the strict IndexedDB transaction before yielding to the browser.
   try {
     const record = existing ? {...existing,time:Date.now()} : stateRecord(s.core.gameManager.getState());
-    await write(db,"states",s.key + "/" + slot,record);
+    let history;
+    if (slot === "auto") history = await writeAutosave(db,s.key,record);
+    else await write(db,"states",s.key + "/" + slot,record);
+    if (history) {
+      s.history = history;
+      if (session === s) historyOptions();
+    }
     s.slots[slot] = record;
     const recovering = s.lastSaveError != null;
     s.lastSaveError = null;
@@ -117,12 +137,8 @@ async function boot(item, incoming, newBios=bios) {
     unlock = await lockGame(key);
     const saved = {};
     for (const slot of ["manual","auto"]) saved[slot] = await read(db,"states",key + "/" + slot);
-    const slots = Object.entries(saved).filter(([,v])=>v).sort((a,b)=>b[1].time-a[1].time);
-    const newest = slots.find(([,v])=>valid(v));
-    if (slots.length && slots[0] !== newest) {
-      log("warn", "Unreadable checkpoint", {slot:slots[0][0], fallback:newest?.[0] || null});
-    }
-    if (slots.length && !newest) throw Error("This game's checkpoints are unreadable. Stored saves have been preserved.");
+    const history = await readHistory(db,key);
+    const newest = await latestCheckpoint(db,key,saved,history);
     if (old) {
       releaseKeys();
       old.core.pause();
@@ -135,6 +151,7 @@ async function boot(item, incoming, newBios=bios) {
     engine?.dispose();
     engine = null;
     saveTimes();
+    historyOptions();
     setOffline(null);
     let discStored = !incoming && !item.url;
     let prepared;
@@ -164,19 +181,21 @@ async function boot(item, incoming, newBios=bios) {
     const core = await pendingEngine.ready;
     if (newest) {
       stage = "restore checkpoint";
-      core.gameManager.loadState(newest[1].bytes);
-      log("info", "Checkpoint restored", {slot:newest[0], reason:"boot", savedAt:newest[1].time});
+      core.gameManager.loadState(newest.state.bytes);
+      log("info", "Checkpoint restored", {slot:newest.slot, reason:"boot", savedAt:newest.state.time});
     }
-    session = {core,key,choice:item.choice,slots:saved,unlock,backgrounded:false};
+    session = {core,key,choice:item.choice,slots:saved,history,unlock,backgrounded:false};
+    historyOptions();
     unlock = null;
     pendingEngine = null;
     fast = false;
     core.gameManager.setFastForwardRatio(2);
     $("games").value = item.choice;
-    let message = newest ? (newest[0]==="auto" ? "Latest autosave restored." : "Latest manual save restored.") : "Playing " + item.title + ".";
-    if (newest && slots[0]!==newest) message += " The newer checkpoint was unreadable.";
+    const restoredMessage = {auto:"Latest autosave restored.", manual:"Latest manual save restored."};
+    let message = newest ? restoredMessage[newest.slot] || "Earlier autosave restored." : "Playing " + item.title + ".";
+    if (newest?.discarded) message += " A newer checkpoint was unreadable.";
     status(message);
-    log("info", "Emulator running", {source, restoredSlot:newest?.[0] || null, bootMs:Math.round(performance.now()-startedAt)});
+    log("info", "Emulator running", {source, restoredSlot:newest?.slot || null, bootMs:Math.round(performance.now()-startedAt)});
     saveTimes();
     if (document.hidden) background("hidden at startup");
     if (incoming) {
@@ -262,6 +281,23 @@ async function applyCheckpoint(record, reason) {
     else if (s.core.paused) s.core.play();
   }
 }
+$("restore-history").onclick = async () => {
+  if (busy || !session) return;
+  const selected = $("history-slot").selectedOptions[0];
+  const entry = session.history.find(e => e.slot === selected?.value && String(e.time) === selected.dataset.time);
+  if (!entry || !window.confirm("Restore the checkpoint from " + new Date(entry.time).toLocaleString() + "?")) return;
+  busy = true; buttonState();
+  try {
+    const record = await read(db,"states",session.key + "/" + entry.slot);
+    if (!valid(record) || record.time !== entry.time) throw Error("This recovery point is unreadable or has changed.");
+    await applyCheckpoint(record,"history");
+    log("info","Checkpoint restored",{slot:entry.slot, reason:"history", savedAt:entry.time});
+    status("Earlier autosave restored.");
+  } catch (error) {
+    log("error","History restore failed",{error:errorText(error)});
+    status(error.message,true);
+  } finally { busy = false; buttonState(); }
+};
 $("export-save").onclick = () => {
   if (busy || !session) return;
   try {
@@ -375,5 +411,6 @@ async function init() {
     buttonState();
   }
 }
+historyOptions();
 buttonState();
 init();

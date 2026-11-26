@@ -199,6 +199,48 @@ def verify_bundled(page, url, host):
     print("PASS: released Crash disc booted with built-in BIOS, produced changing frames and restored a background checkpoint.", flush=True)
 
 
+def verify_history(page, url):
+    # Advance checkpoint wall time without slowing or mocking the emulated PlayStation.
+    page.evaluate("() => { const real = Date.now; window.timeOffset=0; Date.now=()=>real()+window.timeOffset; }")
+    for _ in range(6):
+        if page.locator("#pause").inner_text() == "Resume":
+            page.click("#pause")
+        current = page.evaluate(counter_js)
+        page.wait_for_function("("+counter_js+")() > "+str(current+8),polling=100)
+        page.evaluate("window.timeOffset += 301000")
+        page.click("#pause")
+        expect(page.locator("#status")).to_contain_text("Progress saved")
+    page.locator("#history-panel summary").click()
+    times = page.locator("#history-slot option").evaluate_all("options=>options.map(o=>Number(o.dataset.time))")
+    assert len(times) == 3 and all(a-b >= 300000 for a,b in zip(times,times[1:])), times
+    page.select_option("#history-slot",index=2)
+    previous = page.evaluate(counter_js)
+    page.once("dialog",lambda d:d.accept())
+    page.click("#restore-history")
+    expect(page.locator("#status")).to_have_text("Earlier autosave restored.")
+    assert page.evaluate(counter_js) < previous, "Historical restore did not rewind RAM"
+    # Leave the player before damaging the two primary slots, so pagehide cannot repair either.
+    page.goto(url.rstrip("/")+"/engine.html")
+    page.evaluate("""async () => {
+      const db=await new Promise(resolve=>{const r=indexedDB.open("violet-pocket-ps1");r.onsuccess=()=>resolve(r.result);});
+      await new Promise((resolve,reject)=>{
+        const tx=db.transaction("states","readwrite");
+        const st=tx.objectStore("states");
+        const req=st.openCursor();
+        req.onsuccess=()=>{const c=req.result;if(!c)return;
+          if(/\\/(auto|manual)$/.test(c.key)){const value=c.value;value.crc^=1;c.update(value);}
+          c.continue();
+        };
+        tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
+      });
+      db.close();
+    }""")
+    page.goto(url)
+    expect(page.locator("#status")).to_contain_text("Earlier autosave restored.",timeout=90000)
+    expect(page.locator("#status")).to_contain_text("unreadable")
+    print("PASS: three spaced recovery points, real rewind and cold recovery after both main slots were corrupted.",flush=True)
+
+
 def run():
     rom = test_disc(10)
     game_id = hashlib.sha256(hashlib.sha256(rom).digest()).hexdigest()
@@ -324,6 +366,7 @@ def run():
             page.select_option("#games","default")
             expect(page.locator("#status")).to_contain_text("Latest autosave restored",timeout=90000)
             expect(page.locator("#manual-time")).not_to_have_text("No save yet")
+            verify_history(page,url)
             print("PASS: default boot, real game progress, 10s autosave, manual rewind, background checkpoint, reopen, save failure, game isolation and touch layout.",flush=True)
         except Exception:
             print("Player status:",page.locator("#status").all_text_contents(),flush=True)

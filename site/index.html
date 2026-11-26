@@ -33,7 +33,11 @@
         <section><h2>Save states</h2><div class="save-row"><span>Autosave</span><output id="auto-time">No save yet</output></div><div class="save-row"><span>Manual</span><output id="manual-time">No save yet</output></div>
           <div class="actions"><button id="save" disabled>Save state</button><button id="load" disabled>Load state</button></div>
           <div class="actions"><button id="export-save" disabled>Export save</button><button id="import-save" disabled>Import save</button></div>
-          <input id="backup-file" type="file" accept=".vps1save,application/octet-stream" hidden></section>
+          <input id="backup-file" type="file" accept=".vps1save,application/octet-stream" hidden>
+          <details id="history-panel"><summary>Autosave history</summary>
+            <label class="muted" for="history-slot">Earlier checkpoints</label>
+            <select id="history-slot" disabled></select><button id="restore-history" disabled>Restore checkpoint</button>
+          </details></section>
         <section><label class="volume" for="volume"><b>Volume</b><output id="level">65%</output></label><input id="volume" type="range" min="0" max="100" value="65"></section>
         <details><summary>Controls & BIOS</summary><dl><dt>D-pad</dt><dd>Arrow keys</dd><dt>× / ○ / □ / △</dt><dd>Z / X / A / S</dd><dt>L1 / R1 · L2 / R2</dt><dd>Q / W · 1 / 2</dd><dt>Start / Select</dt><dd>Enter / Shift</dd></dl><p id="bios-label">Using built-in BIOS emulation.</p><button id="bios-button">Use a local BIOS</button><input id="bios-file" type="file" accept=".bin" hidden></details>
       </aside>
