@@ -195,6 +195,12 @@ def verify_bundled(page, url, host):
     assert any(name == "Checkpoint saved" and details["reason"] == "pagehide" for name, details in events), events
     assert any(name == "Checkpoint restored" and details["slot"] == "auto" for name, details in events), events
     expect(page.locator("#offline-status")).to_have_text("Ready offline")
+    page.locator("#history-panel summary").click()
+    expect(page.locator("#restore-history")).to_be_enabled()
+    page.once("dialog",lambda dialog: dialog.accept())
+    page.click("#restore-history")
+    expect(page.locator("#status")).to_have_text("Earlier autosave restored.")
+    print("PASS: restored an earlier Crash checkpoint through the offline history picker.",flush=True)
     print("PASS: fresh offline navigation booted the player, core and stored disc and restored the checkpoint.", flush=True)
     print("PASS: released Crash disc booted with built-in BIOS, produced changing frames and restored a background checkpoint.", flush=True)
 
@@ -356,6 +362,7 @@ def run():
             page.locator("#backup-file").set_input_files(backup)
             expect(page.locator("#status")).to_contain_text("matching game")
             assert page.evaluate(counter_js) >= 5000
+            expect(page.locator("#restore-history")).to_be_disabled()
             expect(page.locator("#manual-time")).to_have_text("No save yet")
             choice = page.locator("#games").input_value()
             page.click("#save")
