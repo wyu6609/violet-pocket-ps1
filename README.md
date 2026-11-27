@@ -38,3 +38,9 @@ Open the player online and wait for **Ready offline** before disconnecting. The 
 **Autosave history** lists up to three earlier checkpoints per game and BIOS, spaced at least five minutes apart. The current autosave still updates every ten seconds while playing and when the page is backgrounded. Boot tries the newest readable checkpoint, including history.
 
 Open **Diagnostics** to see disc downloads, offline readiness, the last checkpoint, estimated site storage, and the latest error. **Copy report** includes recent events. The latest error is retained for the browser tab; ROM, BIOS, and save contents are excluded.
+
+## Copyright and game distribution
+
+Violet Pocket PS1 is an independent PlayStation emulator project built on EmulatorJS and PCSX-ReARMed. The public `crash-disc` release contains Crash Bandicoot, and the GitHub Pages player downloads that disc on first launch. The player uses built-in BIOS emulation by default. Disc images and optional BIOS files you import from your device stay in your browser.
+
+EmulatorJS and PCSX-ReARMed are distributed under their respective open-source licenses. The game and any proprietary BIOS remain subject to their respective copyrights. If you republish the Crash Bandicoot release or host its disc data in your own deployment, confirm that you have permission to distribute the game to the public.
